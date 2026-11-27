@@ -75,7 +75,7 @@ namespace
         const float pathZ = 1.15f;
         r.DrawRing3D(-0.50f, 0.0f, pathZ, pathRadius, 36, tiny3d::PackARGB(255, 80, 220, 140), 2);
 
-        const float toolAngle = 2.0f * kPi * t;
+        const float toolAngle = -2.0f * kPi * t;
         const float tx = -0.50f + pathRadius * std::cos(toolAngle);
         const float ty = pathRadius * std::sin(toolAngle);
         const tiny3d::Material shankMat{{210, 218, 226}, 0.65f, 40.0f, 0.65f};
