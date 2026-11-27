@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.16)
+project(tiny3d VERSION 0.1.0 LANGUAGES CXX)
+
+option(TINY3D_BUILD_TESTS "Build tiny3d unit tests" OFF)
+
+add_library(tiny3d STATIC src/Renderer.cpp)
+add_library(tiny3d::tiny3d ALIAS tiny3d)
+
+target_include_directories(tiny3d PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
+target_compile_features(tiny3d PUBLIC cxx_std_20)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(tiny3d PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(TINY3D_BUILD_TESTS)
+    enable_testing()
+    add_executable(tiny3d_test tests/tiny3d_test.cpp)
+    target_link_libraries(tiny3d_test PRIVATE tiny3d::tiny3d)
+    add_test(NAME tiny3d_test COMMAND tiny3d_test)
+endif()
