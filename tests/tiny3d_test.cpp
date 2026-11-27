@@ -86,6 +86,22 @@ int main()
     Check("Gouraud cylinder shading creates curved highlight/shadow contrast",
           CountOpaquePixels(buf) > 500 && (maxLuma - minLuma) >= 50);
 
+    // Phong shading on a metallic cylinder.
+    r.SetShading(tiny3d::Shading::Phong);
+    r.BeginFrame(buf.data(), W, H, W * 4, cam, 0u);
+    r.DrawCylinder(0.0f, 0.0f, -1.0f, 1.0f, 0.8f, 24, steel, true, true);
+    uint8_t pMinLuma = 255, pMaxLuma = 0;
+    for (uint32_t px : buf)
+    {
+        if ((px >> 24) == 0u) continue;
+        const uint8_t l = static_cast<uint8_t>((px >> 16) & 0xFFu);
+        if (l < pMinLuma) pMinLuma = l;
+        if (l > pMaxLuma) pMaxLuma = l;
+    }
+    Check("Phong cylinder shading creates curved highlight/shadow contrast",
+          CountOpaquePixels(buf) > 500 && (pMaxLuma - pMinLuma) >= 50);
+    r.SetShading(tiny3d::Shading::Gouraud);
+
     // Zero/negative viewport, vertical camera, and off-screen line clipping.
     tiny3d::Camera vertCam;
     vertCam.position = {0.0f, 0.0f, 10.0f};

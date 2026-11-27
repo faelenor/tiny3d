@@ -100,6 +100,7 @@ int main(int argc, char** argv)
     constexpr int kH = 320;
     std::vector<uint32_t> fb(static_cast<size_t>(kW) * kH, 0);
     tiny3d::Renderer renderer;
+    renderer.SetShading(tiny3d::Shading::Phong);
 
     for (int i = 0; i < frames; ++i)
     {

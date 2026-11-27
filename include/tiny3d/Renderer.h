@@ -66,9 +66,18 @@ namespace tiny3d
         float fovYDeg = 27.0f;
     };
 
+    enum class Shading
+    {
+        Gouraud,
+        Phong,
+    };
+
     class Renderer
     {
     public:
+        void SetShading(Shading mode) { m_shading = mode; }
+        [[nodiscard]] Shading GetShading() const { return m_shading; }
+
         void BeginFrame(uint32_t* pixels, int width, int height, int strideBytes,
                         const Camera& cam, uint32_t clearARGB = 0x00000000u);
 
@@ -81,6 +90,11 @@ namespace tiny3d
                                  const Vec3& v1, const Vec3& n1,
                                  const Vec3& v2, const Vec3& n2,
                                  const Material& mat);
+
+        void DrawTrianglePhong(const Vec3& v0, const Vec3& n0,
+                               const Vec3& v1, const Vec3& n1,
+                               const Vec3& v2, const Vec3& n2,
+                               const Material& mat);
 
         void DrawBox(const Vec3& minPt, const Vec3& maxPt, const Material& mat,
                      bool drawEdges = true, uint32_t edgeARGB = 0xFF161E28u);
@@ -117,18 +131,32 @@ namespace tiny3d
             float b = 0.0f;
         };
 
+        struct PhongVert
+        {
+            float sx = 0.0f;
+            float sy = 0.0f;
+            float depth = 0.0f;
+            float nx = 0.0f;
+            float ny = 0.0f;
+            float nz = 0.0f;
+        };
+
         void ShadeVertex(const Vec3& worldPos, const Vec3& normal, const Material& mat,
                          float& outR, float& outG, float& outB) const;
         void RasterizeTriangleFlat(const ShadedVert& v0, const ShadedVert& v1, const ShadedVert& v2,
                                    uint32_t argb);
         void RasterizeTriangleGouraud(const ShadedVert& v0, const ShadedVert& v1, const ShadedVert& v2);
+        void RasterizeTrianglePhong(const PhongVert& v0, const PhongVert& v1, const PhongVert& v2,
+                                    const Vec3& viewDir, const Material& mat);
         void PutPixel(int x, int y, float depth, uint32_t argb);
+        void PutPixelU16(int x, int y, uint16_t z16, uint32_t argb);
 
+        Shading m_shading = Shading::Gouraud;
         uint32_t* m_pixels = nullptr;
         int m_width = 0;
         int m_height = 0;
         int m_stridePixels = 0;
-        std::vector<float> m_zbuf;
+        std::vector<uint16_t> m_zbuf;
 
         Vec3 m_camPos{};
         Vec3 m_camFwd{};
