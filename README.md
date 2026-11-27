@@ -18,7 +18,7 @@ A lightweight, zero-dependency C++20 Z-buffered 3D software renderer designed fo
 
 - **Zero external dependencies** — pure standard C++20 (`<cmath>`, `<cstdint>`, `<vector>`).
 - **Direct framebuffer output** — renders into caller-owned `ARGB8888` buffers with arbitrary row stride (ideal for LVGL `lv_draw_buf_t` or PSRAM canvases).
-- **Flat & Gouraud shading** — built-in 3-point metallic studio lighting with Z-buffer occlusion.
+- **Flat, Gouraud & Blinn-Phong shading** — built-in camera-relative 3-point studio lighting with Z-buffer occlusion.
 - **Rich geometric primitives** — boxes (with optional edge outlines), cylinders, hollow cylinders (bores), hex prisms, 3D rings, arrows, and Liang-Barsky viewport-clipped 3D lines.
 - **Host-testable** — compiles identically on macOS/Linux/Windows for rapid preview iteration and unit testing.
 

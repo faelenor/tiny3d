@@ -5,7 +5,7 @@
 #include <vector>
 
 // Lightweight, dependency-free Z-buffered 3D software renderer for embedded devices.
-// Renders flat/Gouraud-shaded triangles, primitives, and clipped 3D lines directly
+// Renders flat/Gouraud/Blinn-Phong-shaded triangles, primitives, and clipped 3D lines directly
 // into caller-supplied ARGB8888 pixel buffers (e.g. LVGL canvases or framebuffers).
 namespace tiny3d
 {
@@ -147,7 +147,7 @@ namespace tiny3d
                                    uint32_t argb);
         void RasterizeTriangleGouraud(const ShadedVert& v0, const ShadedVert& v1, const ShadedVert& v2);
         void RasterizeTrianglePhong(const PhongVert& v0, const PhongVert& v1, const PhongVert& v2,
-                                    const Vec3& viewDir, const Material& mat);
+                                    const Material& mat);
         void PutPixel(int x, int y, float depth, uint32_t argb);
         void PutPixelU16(int x, int y, uint16_t z16, uint32_t argb);
 
@@ -162,6 +162,14 @@ namespace tiny3d
         Vec3 m_camFwd{};
         Vec3 m_camRight{};
         Vec3 m_camUp{};
+        Vec3 m_viewDir{};
+        Vec3 m_keyDir{};
+        Vec3 m_fillDir{};
+        Vec3 m_hKey{};
+        int32_t m_keyXQ14 = 0, m_keyYQ14 = 0, m_keyZQ14 = 0;
+        int32_t m_fillXQ14 = 0, m_fillYQ14 = 0, m_fillZQ14 = 0;
+        int32_t m_hKeyXQ14 = 0, m_hKeyYQ14 = 0, m_hKeyZQ14 = 0;
+        int32_t m_viewXQ14 = 0, m_viewYQ14 = 0, m_viewZQ14 = 0;
         float m_projScaleX = 1.0f;
         float m_projScaleY = 1.0f;
         float m_halfW = 0.0f;

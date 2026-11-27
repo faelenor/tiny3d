@@ -104,6 +104,31 @@ namespace tiny3d
         const Vec3 worldUp = (std::fabs(m_camFwd.z) > 0.999f) ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
         m_camRight = Normalize(Cross(m_camFwd, worldUp));
         m_camUp = Cross(m_camRight, m_camFwd);
+        m_viewDir = -m_camFwd;
+
+        // Camera-relative 3-point studio lighting so orbiting scenes stay evenly sculpted from every angle.
+        const Vec3 horizRaw{m_viewDir.x, m_viewDir.y, 0.0f};
+        const Vec3 horizToCam = (Length(horizRaw) > 1e-4f) ? Normalize(horizRaw) : Vec3{0.0f, -1.0f, 0.0f};
+        m_keyDir = Normalize(horizToCam * 0.70f - m_camRight * 0.54f + Vec3{0.0f, 0.0f, 0.46f});
+        m_fillDir = Normalize(horizToCam * 0.25f + m_camRight * 0.88f + Vec3{0.0f, 0.0f, 0.40f});
+        // Vertical studio softbox specular direction: counters camera elevation so vertical cylinders
+        // receive a crisp Blinn-Phong highlight streak while flat horizontal faces never blow out.
+        const Vec3 keySpecDir = Normalize(horizToCam * 0.78f - m_camRight * 0.56f + Vec3{0.0f, 0.0f, -0.45f * m_viewDir.z});
+        m_hKey = Normalize(keySpecDir + m_viewDir);
+
+        constexpr float kQ14 = 16384.0f;
+        m_keyXQ14 = static_cast<int32_t>(std::lround(m_keyDir.x * kQ14));
+        m_keyYQ14 = static_cast<int32_t>(std::lround(m_keyDir.y * kQ14));
+        m_keyZQ14 = static_cast<int32_t>(std::lround(m_keyDir.z * kQ14));
+        m_fillXQ14 = static_cast<int32_t>(std::lround(m_fillDir.x * kQ14));
+        m_fillYQ14 = static_cast<int32_t>(std::lround(m_fillDir.y * kQ14));
+        m_fillZQ14 = static_cast<int32_t>(std::lround(m_fillDir.z * kQ14));
+        m_hKeyXQ14 = static_cast<int32_t>(std::lround(m_hKey.x * kQ14));
+        m_hKeyYQ14 = static_cast<int32_t>(std::lround(m_hKey.y * kQ14));
+        m_hKeyZQ14 = static_cast<int32_t>(std::lround(m_hKey.z * kQ14));
+        m_viewXQ14 = static_cast<int32_t>(std::lround(m_viewDir.x * kQ14));
+        m_viewYQ14 = static_cast<int32_t>(std::lround(m_viewDir.y * kQ14));
+        m_viewZQ14 = static_cast<int32_t>(std::lround(m_viewDir.z * kQ14));
 
         const float tanHalf = std::tan(cam.fovYDeg * 0.5f * kPi / 180.0f);
         m_projScaleY = m_halfH / std::max(tanHalf, 1e-4f);
@@ -124,44 +149,40 @@ namespace tiny3d
         return true;
     }
 
-    void Renderer::ShadeVertex(const Vec3& worldPos, const Vec3& normal, const Material& mat,
+    void Renderer::ShadeVertex(const Vec3& /*worldPos*/, const Vec3& normal, const Material& mat,
                                float& outR, float& outG, float& outB) const
     {
         const Vec3 n = Normalize(normal);
-        const Vec3 v = Normalize(m_camPos - worldPos);
 
-        // High-contrast 3-point studio lighting so curved metal cylinders & facets pop clearly.
-        static const Vec3 kKeyDir = Normalize({-0.58f, -0.45f, 0.72f});
-        static const Vec3 kFillDir = Normalize({0.78f, -0.18f, 0.38f});
-        static const Vec3 kRimDir = Normalize({0.25f, 0.85f, 0.42f});
-
-        const float ndlKey = std::max(0.0f, Dot(n, kKeyDir));
-        const Vec3 hKey = Normalize(kKeyDir + v);
-        const float specKey = std::pow(std::max(0.0f, Dot(n, hKey)), mat.shininess) * mat.specular;
-
-        const float ndlFill = std::max(0.0f, Dot(n, kFillDir));
-        const float ndlRim = std::max(0.0f, Dot(n, kRimDir));
-
-        // Subtle dark-to-bright metallic reflection wrap on curved surfaces.
-        const float fresnel = std::pow(1.0f - std::max(0.0f, Dot(n, v)), 3.0f) * mat.metallic * 0.28f;
+        const float ndlKey = std::max(0.0f, Dot(n, m_keyDir));
+        const float ndlFill = std::max(0.0f, Dot(n, m_fillDir));
+        const float specKey = std::pow(std::max(0.0f, Dot(n, m_hKey)), mat.shininess) * mat.specular;
+        const float fresnel = std::pow(1.0f - std::max(0.0f, Dot(n, m_viewDir)), 3.0f) * (0.08f + 0.22f * mat.metallic);
 
         const float br = static_cast<float>(mat.base.r) / 255.0f;
         const float bg = static_cast<float>(mat.base.g) / 255.0f;
         const float bb = static_cast<float>(mat.base.b) / 255.0f;
 
-        const float amb = 0.14f + 0.10f * (0.5f + 0.5f * n.z);
-        const float diffFactor = amb + (1.0f - 0.35f * mat.metallic) * (0.82f * ndlKey + 0.24f * ndlFill);
+        const float amb = 0.14f + 0.12f * (0.5f + 0.5f * n.z);
+        const float diffWrap = 1.0f - 0.30f * mat.metallic;
+        const float keyTerm = diffWrap * 0.86f * ndlKey;
+        const float fillTerm = diffWrap * 0.30f * ndlFill;
+
+        // Warm-white key + cool sky fill matching RasterizeTrianglePhong.
+        const float diffR = amb + keyTerm * 1.03f + fillTerm * 0.84f;
+        const float diffG = amb + keyTerm * 1.00f + fillTerm * 0.96f;
+        const float diffB = amb + keyTerm * 0.95f + fillTerm * 1.12f;
 
         // Specular tint blends white with base metal color.
         const float sr = 1.0f - mat.metallic * (1.0f - br);
         const float sg = 1.0f - mat.metallic * (1.0f - bg);
         const float sb = 1.0f - mat.metallic * (1.0f - bb);
 
-        const float specTotal = specKey + 0.22f * ndlRim * mat.metallic + fresnel;
+        const float specTotal = specKey + fresnel;
 
-        outR = Clamp01(br * diffFactor + sr * specTotal * 1.05f);
-        outG = Clamp01(bg * diffFactor + sg * specTotal * 1.02f);
-        outB = Clamp01(bb * diffFactor + sb * specTotal * 0.98f);
+        outR = Clamp01(br * diffR + sr * specTotal * 1.03f);
+        outG = Clamp01(bg * diffG + sg * specTotal * 1.00f);
+        outB = Clamp01(bb * diffB + sb * specTotal * 0.97f);
     }
 
     void Renderer::PutPixelU16(int x, int y, uint16_t z16, uint32_t argb)
@@ -428,7 +449,7 @@ namespace tiny3d
     }
 
     void Renderer::RasterizeTrianglePhong(const PhongVert& v0, const PhongVert& v1, const PhongVert& v2,
-                                          const Vec3& viewDir, const Material& mat)
+                                          const Material& mat)
     {
         if (m_pixels == nullptr)
         {
@@ -476,36 +497,17 @@ namespace tiny3d
         const int32_t dnydxFx = static_cast<int32_t>(std::lround(a0 * ny0 + a1 * ny1 + a2 * ny2));
         const int32_t dnzdxFx = static_cast<int32_t>(std::lround(a0 * nz0 + a1 * nz1 + a2 * nz2));
 
-        // Precompute colored 3-point studio lighting & material terms once per triangle in Q14:
-        // warm-white key (upper-front-left), cool sky fill (right), warm rim (back-right).
-        static const Vec3 kKeyDir = Normalize({-0.68f, -0.35f, 0.64f});
-        static const Vec3 kFillDir = Normalize({0.82f, -0.15f, 0.30f});
-        static const Vec3 kRimDir = Normalize({0.35f, 0.88f, 0.32f});
-        const Vec3 hKey = Normalize(kKeyDir + viewDir);
+        const int32_t keyX = m_keyXQ14, keyY = m_keyYQ14, keyZ = m_keyZQ14;
+        const int32_t fillX = m_fillXQ14, fillY = m_fillYQ14, fillZ = m_fillZQ14;
+        const int32_t hKeyX = m_hKeyXQ14, hKeyY = m_hKeyYQ14, hKeyZ = m_hKeyZQ14;
+        const int32_t vxQ14 = m_viewXQ14, vyQ14 = m_viewYQ14, vzQ14 = m_viewZQ14;
 
         constexpr float kQ14 = 16384.0f;
-        const int32_t keyX = static_cast<int32_t>(std::lround(kKeyDir.x * kQ14));
-        const int32_t keyY = static_cast<int32_t>(std::lround(kKeyDir.y * kQ14));
-        const int32_t keyZ = static_cast<int32_t>(std::lround(kKeyDir.z * kQ14));
-        const int32_t fillX = static_cast<int32_t>(std::lround(kFillDir.x * kQ14));
-        const int32_t fillY = static_cast<int32_t>(std::lround(kFillDir.y * kQ14));
-        const int32_t fillZ = static_cast<int32_t>(std::lround(kFillDir.z * kQ14));
-        const int32_t rimX = static_cast<int32_t>(std::lround(kRimDir.x * kQ14));
-        const int32_t rimY = static_cast<int32_t>(std::lround(kRimDir.y * kQ14));
-        const int32_t rimZ = static_cast<int32_t>(std::lround(kRimDir.z * kQ14));
-        const int32_t hKeyX = static_cast<int32_t>(std::lround(hKey.x * kQ14));
-        const int32_t hKeyY = static_cast<int32_t>(std::lround(hKey.y * kQ14));
-        const int32_t hKeyZ = static_cast<int32_t>(std::lround(hKey.z * kQ14));
-        const int32_t vxQ14 = static_cast<int32_t>(std::lround(viewDir.x * kQ14));
-        const int32_t vyQ14 = static_cast<int32_t>(std::lround(viewDir.y * kQ14));
-        const int32_t vzQ14 = static_cast<int32_t>(std::lround(viewDir.z * kQ14));
-
-        const float diffWrap = 1.0f - 0.35f * mat.metallic;
-        const int32_t keyScaleQ14 = static_cast<int32_t>(std::lround(diffWrap * 0.88f * kQ14));
-        const int32_t fillScaleQ14 = static_cast<int32_t>(std::lround(diffWrap * 0.34f * kQ14));
-        const int32_t rimScaleQ14 = static_cast<int32_t>(std::lround((0.18f + 0.30f * mat.metallic) * kQ14));
+        const float diffWrap = 1.0f - 0.30f * mat.metallic;
+        const int32_t keyScaleQ14 = static_cast<int32_t>(std::lround(diffWrap * 0.86f * kQ14));
+        const int32_t fillScaleQ14 = static_cast<int32_t>(std::lround(diffWrap * 0.30f * kQ14));
         const int32_t specScaleQ14 = static_cast<int32_t>(std::lround(mat.specular * kQ14));
-        const int32_t fresnelScaleQ14 = static_cast<int32_t>(std::lround(mat.metallic * 0.28f * kQ14));
+        const int32_t fresnelScaleQ14 = static_cast<int32_t>(std::lround((0.08f + 0.22f * mat.metallic) * kQ14));
 
         // Fast integer power-of-2 / 24 tier for Blinn-Phong exponent (zero std::pow calls).
         const int specTier = (mat.shininess <= 12.0f) ? 0
@@ -519,9 +521,9 @@ namespace tiny3d
         const float brf = static_cast<float>(mat.base.r) / 255.0f;
         const float bgf = static_cast<float>(mat.base.g) / 255.0f;
         const float bbf = static_cast<float>(mat.base.b) / 255.0f;
-        const int32_t sr255 = static_cast<int32_t>(std::lround((1.0f - mat.metallic * (1.0f - brf)) * 1.05f * 255.0f));
-        const int32_t sg255 = static_cast<int32_t>(std::lround((1.0f - mat.metallic * (1.0f - bgf)) * 1.02f * 255.0f));
-        const int32_t sb255 = static_cast<int32_t>(std::lround((1.0f - mat.metallic * (1.0f - bbf)) * 0.98f * 255.0f));
+        const int32_t sr255 = static_cast<int32_t>(std::lround((1.0f - mat.metallic * (1.0f - brf)) * 1.03f * 255.0f));
+        const int32_t sg255 = static_cast<int32_t>(std::lround((1.0f - mat.metallic * (1.0f - bgf)) * 1.00f * 255.0f));
+        const int32_t sb255 = static_cast<int32_t>(std::lround((1.0f - mat.metallic * (1.0f - bbf)) * 0.97f * 255.0f));
 
         const float maxDx = static_cast<float>(maxX - minX);
         const float startX = static_cast<float>(minX) + 0.5f - v2.sx;
@@ -585,21 +587,18 @@ namespace tiny3d
 
                 int32_t ndlKey = (nx * keyX + ny * keyY + nz * keyZ) >> 14;
                 int32_t ndlFill = (nx * fillX + ny * fillY + nz * fillZ) >> 14;
-                int32_t ndlRim = (nx * rimX + ny * rimY + nz * rimZ) >> 14;
                 if (ndlKey < 0) ndlKey = 0;
                 if (ndlFill < 0) ndlFill = 0;
-                if (ndlRim < 0) ndlRim = 0;
 
-                // amb = 0.14 + 0.10 * (0.5 + 0.5 * nz) = 0.19 + 0.05 * nz in Q14
-                const int32_t amb = 3113 + ((nz * 819) >> 14);
+                // amb = 0.14 + 0.12 * (0.5 + 0.5 * nz) = 0.20 + 0.06 * nz in Q14
+                const int32_t amb = 3277 + ((nz * 983) >> 14);
                 const int32_t keyTerm = (ndlKey * keyScaleQ14) >> 14;
                 const int32_t fillTerm = (ndlFill * fillScaleQ14) >> 14;
-                const int32_t rimTerm = (ndlRim * rimScaleQ14) >> 14;
 
-                // Warm key (1.05, 1.00, 0.92) + cool sky fill (0.76, 0.94, 1.18)
-                const int32_t diffR = amb + ((keyTerm * 17203 + fillTerm * 12452) >> 14);
-                const int32_t diffG = amb + keyTerm + ((fillTerm * 15401) >> 14);
-                const int32_t diffB = amb + ((keyTerm * 15073 + fillTerm * 19333) >> 14);
+                // Warm-white key (1.03, 1.00, 0.95) + cool sky fill (0.84, 0.96, 1.12)
+                const int32_t diffR = amb + ((keyTerm * 16876 + fillTerm * 13763) >> 14);
+                const int32_t diffG = amb + keyTerm + ((fillTerm * 15729) >> 14);
+                const int32_t diffB = amb + ((keyTerm * 15565 + fillTerm * 18350) >> 14);
 
                 int32_t spec = 0;
                 if (specScaleQ14 > 0)
@@ -634,19 +633,13 @@ namespace tiny3d
                     }
                 }
 
-                // Warm amber-white rim accent (1.12, 0.96, 0.78)
-                const int32_t specR = spec + ((rimTerm * 18350) >> 14);
-                const int32_t specG = spec + ((rimTerm * 15729) >> 14);
-                const int32_t specB = spec + ((rimTerm * 12780) >> 14);
+                // Subtle 2x2 Bayer dither softens RGB565 quantization without visible 8-bit grit.
+                static constexpr int8_t kDither[4] = {-1, 1, 1, -1};
+                const int d = kDither[(px & 1) | ((py & 1) << 1)];
 
-                // 2x2 ordered Bayer dither eliminates 16-bit RGB565 banding on smooth gradients.
-                static constexpr int8_t kDitherRB[4] = {-3, 1, 3, -1};
-                static constexpr int8_t kDitherG[4] = {-1, 1, 1, -1};
-                const int dIdx = (px & 1) | ((py & 1) << 1);
-
-                int32_t cr = ((br * diffR + sr255 * specR + 8192) >> 14) + kDitherRB[dIdx];
-                int32_t cg = ((bg * diffG + sg255 * specG + 8192) >> 14) + kDitherG[dIdx];
-                int32_t cb = ((bb * diffB + sb255 * specB + 8192) >> 14) + kDitherRB[dIdx];
+                int32_t cr = ((br * diffR + sr255 * spec + 8192) >> 14) + d;
+                int32_t cg = ((bg * diffG + sg255 * spec + 8192) >> 14) + d;
+                int32_t cb = ((bb * diffB + sb255 * spec + 8192) >> 14) + d;
                 if (cr > 255) cr = 255; else if (cr < 0) cr = 0;
                 if (cg > 255) cg = 255; else if (cg < 0) cg = 0;
                 if (cb > 255) cb = 255; else if (cb < 0) cb = 0;
@@ -684,8 +677,7 @@ namespace tiny3d
         pv1.nx = un1.x; pv1.ny = un1.y; pv1.nz = un1.z;
         pv2.nx = un2.x; pv2.ny = un2.y; pv2.nz = un2.z;
 
-        const Vec3 viewDir = Normalize(m_camPos - center);
-        RasterizeTrianglePhong(pv0, pv1, pv2, viewDir, mat);
+        RasterizeTrianglePhong(pv0, pv1, pv2, mat);
     }
 
     void Renderer::DrawBox(const Vec3& a, const Vec3& b, const Material& mat,
