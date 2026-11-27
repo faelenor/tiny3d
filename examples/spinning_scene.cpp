@@ -1,7 +1,7 @@
 // Renders a shaded 3D scene using tiny3d::Renderer and writes PPM image frame(s).
 // Usage:
 //   ./spinning_scene                    # writes frame_00.ppm (single hero frame)
-//   ./spinning_scene 36 out_dir         # writes 36 orbiting frames for GIF creation
+//   ./spinning_scene 72 out_dir         # writes 72 orbiting frames for GIF creation
 
 #include "tiny3d/Renderer.h"
 
@@ -36,11 +36,12 @@ namespace
         return true;
     }
 
-    void RenderScene(tiny3d::Renderer& r, std::vector<uint32_t>& fb, int w, int h, float angleRad)
+    void RenderScene(tiny3d::Renderer& r, std::vector<uint32_t>& fb, int w, int h, float t)
     {
-        const float radius = 9.2f;
+        const float camAngle = -2.25f + 2.0f * kPi * t;
+        const float radius = 9.4f;
         tiny3d::Camera cam;
-        cam.position = {radius * std::cos(angleRad), radius * std::sin(angleRad), 5.6f};
+        cam.position = {radius * std::cos(camAngle), radius * std::sin(camAngle), 5.8f};
         cam.target   = {0.0f, 0.0f, 0.7f};
         cam.fovYDeg  = 28.0f;
 
@@ -56,29 +57,34 @@ namespace
             r.DrawLine3D({v, -3.0f, 0.0f}, {v, 3.0f, 0.0f}, gridCol, 1, 0.02f);
         }
 
-        // Machined aluminum base block
-        const tiny3d::Material alu{{175, 192, 212}, 0.55f, 32.0f, 0.65f};
-        r.DrawBox({-2.0f, -1.6f, 0.0f}, {2.0f, 1.6f, 0.55f}, alu, true, tiny3d::PackARGB(255, 28, 38, 50));
+        // Matte brushed aluminum base plate (low specular prevents flat-face flash)
+        const tiny3d::Material alu{{168, 184, 202}, 0.20f, 16.0f, 0.12f};
+        r.DrawBox({-2.1f, -1.7f, 0.0f}, {2.1f, 1.7f, 0.55f}, alu, true, tiny3d::PackARGB(255, 28, 38, 50));
 
         // Anodized hollow cylinder boss on top
-        const tiny3d::Material blueOuter{{72, 148, 232}, 0.45f, 28.0f, 0.60f};
-        const tiny3d::Material blueInner{{42, 92, 152}, 0.35f, 18.0f, 0.40f};
-        r.DrawHollowCylinder(-0.55f, 0.0f, 0.55f, 1.55f, 0.65f, 0.95f, 0.55f, 28, blueOuter, blueInner);
+        const tiny3d::Material blueOuter{{68, 144, 228}, 0.40f, 28.0f, 0.50f};
+        const tiny3d::Material blueInner{{38, 86, 148}, 0.30f, 18.0f, 0.30f};
+        r.DrawHollowCylinder(-0.50f, 0.0f, 0.55f, 1.50f, 0.65f, 0.85f, 0.48f, 32, blueOuter, blueInner);
 
         // Brass hex nut beside the boss
-        const tiny3d::Material brass{{225, 178, 72}, 0.65f, 40.0f, 0.75f};
-        r.DrawHexPrism(1.15f, -0.55f, 0.55f, 1.10f, 0.52f, brass, true);
+        const tiny3d::Material brass{{220, 174, 72}, 0.50f, 32.0f, 0.45f};
+        r.DrawHexPrism(1.25f, -0.55f, 0.55f, 1.05f, 0.48f, brass, true);
 
-        // Hovering metallic probe cylinder + animated indicator ring
-        const float bob = 0.22f * std::sin(angleRad * 2.0f);
-        const tiny3d::Material steel{{215, 222, 230}, 0.75f, 48.0f, 0.85f};
-        const tiny3d::Material tipMat{{235, 75, 65}, 0.30f, 24.0f, 0.55f};
-        r.DrawCylinder(-0.55f, 0.0f, 1.95f + bob, 2.95f + bob, 0.14f, 18, steel, true, true);
-        r.DrawCylinder(-0.55f, 0.0f, 1.65f + bob, 1.95f + bob, 0.20f, 18, tipMat, true, true);
-        r.DrawRing3D(-0.55f, 0.0f, 1.57f, 0.76f, 28, tiny3d::PackARGB(255, 80, 220, 140), 2);
+        // Circular milling toolpath ring around the outside of the boss + orbiting endmill at constant Z
+        const float pathRadius = 1.12f;
+        const float pathZ = 1.15f;
+        r.DrawRing3D(-0.50f, 0.0f, pathZ, pathRadius, 36, tiny3d::PackARGB(255, 80, 220, 140), 2);
+
+        const float toolAngle = 2.0f * kPi * t;
+        const float tx = -0.50f + pathRadius * std::cos(toolAngle);
+        const float ty = pathRadius * std::sin(toolAngle);
+        const tiny3d::Material shankMat{{210, 218, 226}, 0.65f, 40.0f, 0.65f};
+        const tiny3d::Material fluteMat{{230, 86, 72}, 0.35f, 24.0f, 0.45f};
+        r.DrawCylinder(tx, ty, pathZ + 0.55f, pathZ + 1.45f, 0.14f, 18, shankMat, true, true);
+        r.DrawCylinder(tx, ty, pathZ, pathZ + 0.55f, 0.11f, 18, fluteMat, true, true);
 
         // XYZ coordinate triad arrows at corner
-        const tiny3d::Vec3 origin{-2.6f, -2.2f, 0.05f};
+        const tiny3d::Vec3 origin{-2.7f, -2.3f, 0.05f};
         r.DrawArrow3D(origin, origin + tiny3d::Vec3{1.1f, 0.0f, 0.0f}, tiny3d::PackARGB(255, 240, 82, 82));
         r.DrawArrow3D(origin, origin + tiny3d::Vec3{0.0f, 1.1f, 0.0f}, tiny3d::PackARGB(255, 72, 210, 118));
         r.DrawArrow3D(origin, origin + tiny3d::Vec3{0.0f, 0.0f, 1.1f}, tiny3d::PackARGB(255, 82, 168, 255));
@@ -97,10 +103,8 @@ int main(int argc, char** argv)
 
     for (int i = 0; i < frames; ++i)
     {
-        const float angle = (frames == 1)
-            ? -2.25f
-            : (-2.25f + (2.0f * kPi * static_cast<float>(i) / static_cast<float>(frames)));
-        RenderScene(renderer, fb, kW, kH, angle);
+        const float t = (frames == 1) ? 0.0f : (static_cast<float>(i) / static_cast<float>(frames));
+        RenderScene(renderer, fb, kW, kH, t);
 
         char path[256];
         std::snprintf(path, sizeof(path), "%s/frame_%02d.ppm", outDir.c_str(), i);
