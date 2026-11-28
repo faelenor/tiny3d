@@ -51,12 +51,23 @@ namespace tiny3d
                static_cast<uint32_t>(b);
     }
 
+    enum class SurfacePattern : uint8_t
+    {
+        None = 0,
+        Brushed, // fine anisotropic linear metal grain (milled/brushed plates & blocks)
+        Turned,  // concentric lathe/face-mill rings (cylinder caps, bosses, turned parts)
+        Wood,    // organic wood growth rings + fine fiber streaks (router stock)
+    };
+
     struct Material
     {
         ColorRGB base{180, 180, 180};
         float metallic = 0.25f;
         float shininess = 24.0f;
         float specular = 0.45f;
+        SurfacePattern pattern = SurfacePattern::None;
+        float patternScale = 1.0f;    // spatial frequency multiplier (world units)
+        float patternStrength = 0.14f; // modulation amplitude [0..1]
     };
 
     struct Camera
@@ -72,11 +83,30 @@ namespace tiny3d
         Phong,
     };
 
+    // 3-point studio light rig. By default offsets are camera-relative
+    // (x = toward camera horizontally, y = camera right, z = world up);
+    // set worldSpace = true to specify world-space (x, y, z) light directions directly.
+    struct LightRig
+    {
+        Vec3 keyOffset{0.70f, -0.54f, 0.46f};     // key diffuse direction
+        Vec3 fillOffset{0.25f, 0.88f, 0.40f};     // cool fill direction
+        Vec3 keySpecOffset{0.78f, -0.56f, 0.0f};  // key specular softbox direction
+        float keyIntensity = 0.86f;
+        float fillIntensity = 0.30f;
+        float fillSpecIntensity = 0.22f;          // subtle cool secondary reflection on curved metal
+        float ambientBase = 0.14f;
+        float ambientSky = 0.12f;
+        bool worldSpace = false;                  // false = camera-relative, true = world XYZ
+    };
+
     class Renderer
     {
     public:
         void SetShading(Shading mode) { m_shading = mode; }
         [[nodiscard]] Shading GetShading() const { return m_shading; }
+
+        void SetLightRig(const LightRig& rig) { m_lightRig = rig; }
+        [[nodiscard]] const LightRig& GetLightRig() const { return m_lightRig; }
 
         void BeginFrame(uint32_t* pixels, int width, int height, int strideBytes,
                         const Camera& cam, uint32_t clearARGB = 0x00000000u);
@@ -141,10 +171,27 @@ namespace tiny3d
             float nz = 0.0f;
         };
 
+        struct TexVert
+        {
+            float sx = 0.0f;
+            float sy = 0.0f;
+            float depth = 0.0f;
+            float u = 0.0f;
+            float v = 0.0f;
+            float sheen = 0.0f;
+        };
+
         void ShadeVertex(const Vec3& worldPos, const Vec3& normal, const Material& mat,
                          float& outR, float& outG, float& outB) const;
         void RasterizeTriangleFlat(const ShadedVert& v0, const ShadedVert& v1, const ShadedVert& v2,
                                    uint32_t argb);
+        void RasterizeTriangleFlatTextured(const TexVert& v0, const TexVert& v1, const TexVert& v2,
+                                           uint8_t baseR, uint8_t baseG, uint8_t baseB,
+                                           SurfacePattern pattern, float strength);
+        void DrawTriangleFlatUV(const Vec3& v0, float u0, float v0uv,
+                                const Vec3& v1, float u1, float v1uv,
+                                const Vec3& v2, float u2, float v2uv,
+                                const Vec3& normal, const Material& mat);
         void RasterizeTriangleGouraud(const ShadedVert& v0, const ShadedVert& v1, const ShadedVert& v2);
         void RasterizeTrianglePhong(const PhongVert& v0, const PhongVert& v1, const PhongVert& v2,
                                     const Material& mat);
@@ -152,6 +199,7 @@ namespace tiny3d
         void PutPixelU16(int x, int y, uint16_t z16, uint32_t argb);
 
         Shading m_shading = Shading::Gouraud;
+        LightRig m_lightRig{};
         uint32_t* m_pixels = nullptr;
         int m_width = 0;
         int m_height = 0;
@@ -166,9 +214,11 @@ namespace tiny3d
         Vec3 m_keyDir{};
         Vec3 m_fillDir{};
         Vec3 m_hKey{};
+        Vec3 m_hFill{};
         int32_t m_keyXQ14 = 0, m_keyYQ14 = 0, m_keyZQ14 = 0;
         int32_t m_fillXQ14 = 0, m_fillYQ14 = 0, m_fillZQ14 = 0;
         int32_t m_hKeyXQ14 = 0, m_hKeyYQ14 = 0, m_hKeyZQ14 = 0;
+        int32_t m_hFillXQ14 = 0, m_hFillYQ14 = 0, m_hFillZQ14 = 0;
         int32_t m_viewXQ14 = 0, m_viewYQ14 = 0, m_viewZQ14 = 0;
         float m_projScaleX = 1.0f;
         float m_projScaleY = 1.0f;

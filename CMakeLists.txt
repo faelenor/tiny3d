@@ -28,4 +28,13 @@ endif()
 if(TINY3D_BUILD_EXAMPLES)
     add_executable(tiny3d_spinning_scene examples/spinning_scene.cpp)
     target_link_libraries(tiny3d_spinning_scene PRIVATE tiny3d::tiny3d)
+
+    add_executable(tiny3d_lighting_and_materials examples/lighting_and_materials.cpp)
+    target_link_libraries(tiny3d_lighting_and_materials PRIVATE tiny3d::tiny3d)
+
+    add_executable(tiny3d_workshop_bench examples/workshop_bench.cpp)
+    target_link_libraries(tiny3d_workshop_bench PRIVATE tiny3d::tiny3d)
+
+    add_executable(tiny3d_shading_comparison examples/shading_comparison.cpp)
+    target_link_libraries(tiny3d_shading_comparison PRIVATE tiny3d::tiny3d)
 endif()

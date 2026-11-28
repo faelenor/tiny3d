@@ -100,6 +100,61 @@ int main()
     }
     Check("Phong cylinder shading creates curved highlight/shadow contrast",
           CountOpaquePixels(buf) > 500 && (pMaxLuma - pMinLuma) >= 50);
+
+    // Procedural surface patterns produce visible pixel variation on flat faces.
+    auto checkPattern = [&](const char* label, tiny3d::SurfacePattern pat) {
+        r.BeginFrame(buf.data(), W, H, W * 4, cam, 0u);
+        tiny3d::Material m{{180, 140, 100}, 0.25f, 24.0f, 0.30f, pat, 1.5f, 0.25f};
+        r.DrawBox({-1.2f, -1.2f, -1.2f}, {1.2f, 1.2f, 1.2f}, m, false);
+        uint8_t lo = 255, hi = 0;
+        for (uint32_t px : buf)
+        {
+            if ((px >> 24) == 0u) continue;
+            const uint8_t l = static_cast<uint8_t>((px >> 16) & 0xFFu);
+            if (l < lo) lo = l;
+            if (l > hi) hi = l;
+        }
+        Check(label, CountOpaquePixels(buf) > 500 && (hi - lo) >= 12);
+    };
+    checkPattern("Procedural Brushed pattern modulates flat box surface", tiny3d::SurfacePattern::Brushed);
+    checkPattern("Procedural Turned pattern modulates flat box surface", tiny3d::SurfacePattern::Turned);
+    checkPattern("Procedural Wood pattern modulates flat box surface", tiny3d::SurfacePattern::Wood);
+
+    // Moving world-space LightRig shifts the Phong highlight across a cylinder.
+    tiny3d::LightRig rigLeft;
+    rigLeft.worldSpace = true;
+    rigLeft.keyOffset = {-0.8f, -0.6f, 0.2f};
+    rigLeft.keySpecOffset = {-0.8f, -0.6f, 0.0f};
+    r.SetLightRig(rigLeft);
+    r.BeginFrame(buf.data(), W, H, W * 4, cam, 0u);
+    r.DrawCylinder(0.0f, 0.0f, -1.0f, 1.0f, 0.8f, 24, steel, false, false);
+    int leftPeakX = 0;
+    uint8_t leftPeakV = 0;
+    for (int x = 0; x < W; ++x)
+    {
+        const uint32_t px = buf[(H / 2) * W + x];
+        if ((px >> 24) == 0u) continue;
+        const uint8_t v = static_cast<uint8_t>((px >> 16) & 0xFFu);
+        if (v > leftPeakV) { leftPeakV = v; leftPeakX = x; }
+    }
+
+    tiny3d::LightRig rigRight = rigLeft;
+    rigRight.keyOffset = {0.8f, -0.6f, 0.2f};
+    rigRight.keySpecOffset = {0.8f, -0.6f, 0.0f};
+    r.SetLightRig(rigRight);
+    r.BeginFrame(buf.data(), W, H, W * 4, cam, 0u);
+    r.DrawCylinder(0.0f, 0.0f, -1.0f, 1.0f, 0.8f, 24, steel, false, false);
+    int rightPeakX = 0;
+    uint8_t rightPeakV = 0;
+    for (int x = 0; x < W; ++x)
+    {
+        const uint32_t px = buf[(H / 2) * W + x];
+        if ((px >> 24) == 0u) continue;
+        const uint8_t v = static_cast<uint8_t>((px >> 16) & 0xFFu);
+        if (v > rightPeakV) { rightPeakV = v; rightPeakX = x; }
+    }
+    Check("Moving world-space LightRig shifts specular highlight horizontally", rightPeakX > leftPeakX + 8);
+    r.SetLightRig(tiny3d::LightRig{});
     r.SetShading(tiny3d::Shading::Gouraud);
 
     // Zero/negative viewport, vertical camera, and off-screen line clipping.

@@ -57,17 +57,17 @@ namespace
             r.DrawLine3D({v, -3.0f, 0.0f}, {v, 3.0f, 0.0f}, gridCol, 1, 0.02f);
         }
 
-        // Matte brushed aluminum base plate (low specular prevents flat-face flash)
-        const tiny3d::Material alu{{168, 184, 202}, 0.20f, 16.0f, 0.12f};
+        // Brushed aluminum base plate with procedural linear grain
+        const tiny3d::Material alu{{168, 184, 202}, 0.28f, 20.0f, 0.25f, tiny3d::SurfacePattern::Brushed, 1.35f, 0.12f};
         r.DrawBox({-2.1f, -1.7f, 0.0f}, {2.1f, 1.7f, 0.55f}, alu, true, tiny3d::PackARGB(255, 28, 38, 50));
 
-        // Anodized hollow cylinder boss on top
-        const tiny3d::Material blueOuter{{68, 144, 228}, 0.40f, 28.0f, 0.50f};
-        const tiny3d::Material blueInner{{38, 86, 148}, 0.30f, 18.0f, 0.30f};
+        // Turned anodized hollow cylinder boss on top
+        const tiny3d::Material blueOuter{{68, 144, 228}, 0.55f, 48.0f, 0.90f, tiny3d::SurfacePattern::Turned, 1.80f, 0.10f};
+        const tiny3d::Material blueInner{{38, 86, 148}, 0.45f, 32.0f, 0.65f, tiny3d::SurfacePattern::Turned, 1.80f, 0.10f};
         r.DrawHollowCylinder(-0.50f, 0.0f, 0.55f, 1.50f, 0.65f, 0.85f, 0.48f, 32, blueOuter, blueInner);
 
-        // Brass hex nut beside the boss
-        const tiny3d::Material brass{{220, 174, 72}, 0.50f, 32.0f, 0.45f};
+        // Brushed brass hex nut beside the boss
+        const tiny3d::Material brass{{232, 180, 64}, 0.72f, 48.0f, 1.00f, tiny3d::SurfacePattern::Brushed, 1.80f, 0.12f};
         r.DrawHexPrism(1.25f, -0.55f, 0.55f, 1.05f, 0.48f, brass, true);
 
         // Circular milling toolpath ring around the outside of the boss + orbiting endmill at constant Z
@@ -78,8 +78,8 @@ namespace
         const float toolAngle = -2.0f * kPi * t;
         const float tx = -0.50f + pathRadius * std::cos(toolAngle);
         const float ty = pathRadius * std::sin(toolAngle);
-        const tiny3d::Material shankMat{{210, 218, 226}, 0.65f, 40.0f, 0.65f};
-        const tiny3d::Material fluteMat{{230, 86, 72}, 0.35f, 24.0f, 0.45f};
+        const tiny3d::Material shankMat{{216, 224, 234}, 0.88f, 64.0f, 1.25f};
+        const tiny3d::Material fluteMat{{232, 88, 72}, 0.50f, 36.0f, 0.80f};
         r.DrawCylinder(tx, ty, pathZ + 0.55f, pathZ + 1.45f, 0.14f, 18, shankMat, true, true);
         r.DrawCylinder(tx, ty, pathZ, pathZ + 0.55f, 0.11f, 18, fluteMat, true, true);
 

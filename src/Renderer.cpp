@@ -36,6 +36,31 @@ namespace tiny3d
             return static_cast<uint16_t>(v <= 0 ? 0 : (v >= 65535 ? 65535 : v));
         }
 
+        inline int32_t Hash1D(int32_t x)
+        {
+            uint32_t h = static_cast<uint32_t>(x) * 0x27d4eb2du;
+            h ^= h >> 15;
+            h *= 0x85ebca6bu;
+            h ^= h >> 13;
+            return static_cast<int32_t>(h & 0xFFu) - 128; // [-128, 127]
+        }
+
+        // Quarter-wave sine LUT (65 entries, 0..pi/2) -> full 256-step sine in [-127, 127].
+        inline int32_t Sin256(int32_t idx)
+        {
+            static constexpr int8_t kQSin[65] = {
+                  0,   3,   6,   9,  12,  16,  19,  22,  25,  28,  31,  34,  37,  40,  43,  46,
+                 49,  51,  54,  57,  60,  63,  65,  68,  71,  73,  76,  78,  81,  83,  85,  88,
+                 90,  92,  94,  96,  98, 100, 102, 104, 106, 107, 109, 111, 112, 113, 115, 116,
+                117, 118, 120, 121, 122, 122, 123, 124, 125, 125, 126, 126, 126, 127, 127, 127, 127
+            };
+            const int32_t a = idx & 255;
+            if (a < 64)  return kQSin[a];
+            if (a < 128) return kQSin[128 - a];
+            if (a < 192) return -kQSin[a - 128];
+            return -kQSin[256 - a];
+        }
+
         inline bool ClipSpanEdge(float wBase, float a, float invA, float& lo, float& hi)
         {
             constexpr float kEps = -1e-4f;
@@ -106,15 +131,36 @@ namespace tiny3d
         m_camUp = Cross(m_camRight, m_camFwd);
         m_viewDir = -m_camFwd;
 
-        // Camera-relative 3-point studio lighting so orbiting scenes stay evenly sculpted from every angle.
-        const Vec3 horizRaw{m_viewDir.x, m_viewDir.y, 0.0f};
-        const Vec3 horizToCam = (Length(horizRaw) > 1e-4f) ? Normalize(horizRaw) : Vec3{0.0f, -1.0f, 0.0f};
-        m_keyDir = Normalize(horizToCam * 0.70f - m_camRight * 0.54f + Vec3{0.0f, 0.0f, 0.46f});
-        m_fillDir = Normalize(horizToCam * 0.25f + m_camRight * 0.88f + Vec3{0.0f, 0.0f, 0.40f});
-        // Vertical studio softbox specular direction: counters camera elevation so vertical cylinders
-        // receive a crisp Blinn-Phong highlight streak while flat horizontal faces never blow out.
-        const Vec3 keySpecDir = Normalize(horizToCam * 0.78f - m_camRight * 0.56f + Vec3{0.0f, 0.0f, -0.45f * m_viewDir.z});
-        m_hKey = Normalize(keySpecDir + m_viewDir);
+        // 3-point studio lighting: camera-relative by default, or direct world-space XYZ.
+        if (m_lightRig.worldSpace)
+        {
+            m_keyDir = Normalize(m_lightRig.keyOffset);
+            m_fillDir = Normalize(m_lightRig.fillOffset);
+            const Vec3 keySpecDir = Normalize(m_lightRig.keySpecOffset);
+            m_hKey = Normalize(keySpecDir + m_viewDir);
+            m_hFill = Normalize(m_fillDir + m_viewDir);
+        }
+        else
+        {
+            const Vec3 horizRaw{m_viewDir.x, m_viewDir.y, 0.0f};
+            const Vec3 horizToCam = (Length(horizRaw) > 1e-4f) ? Normalize(horizRaw) : Vec3{0.0f, -1.0f, 0.0f};
+            m_keyDir = Normalize(horizToCam * m_lightRig.keyOffset.x
+                               + m_camRight * m_lightRig.keyOffset.y
+                               + Vec3{0.0f, 0.0f, m_lightRig.keyOffset.z});
+            m_fillDir = Normalize(horizToCam * m_lightRig.fillOffset.x
+                                + m_camRight * m_lightRig.fillOffset.y
+                                + Vec3{0.0f, 0.0f, m_lightRig.fillOffset.z});
+            // Vertical studio softbox specular directions: counter camera elevation so vertical cylinders
+            // receive a crisp Blinn-Phong key highlight + subtle cool kicker reflection on the opposite side.
+            const Vec3 keySpecDir = Normalize(horizToCam * m_lightRig.keySpecOffset.x
+                                            + m_camRight * m_lightRig.keySpecOffset.y
+                                            + Vec3{0.0f, 0.0f, m_lightRig.keySpecOffset.z - 0.45f * m_viewDir.z});
+            m_hKey = Normalize(keySpecDir + m_viewDir);
+            const Vec3 fillSpecDir = Normalize(horizToCam * m_lightRig.fillOffset.x
+                                             + m_camRight * m_lightRig.fillOffset.y
+                                             + Vec3{0.0f, 0.0f, -0.40f * m_viewDir.z});
+            m_hFill = Normalize(fillSpecDir + m_viewDir);
+        }
 
         constexpr float kQ14 = 16384.0f;
         m_keyXQ14 = static_cast<int32_t>(std::lround(m_keyDir.x * kQ14));
@@ -126,6 +172,9 @@ namespace tiny3d
         m_hKeyXQ14 = static_cast<int32_t>(std::lround(m_hKey.x * kQ14));
         m_hKeyYQ14 = static_cast<int32_t>(std::lround(m_hKey.y * kQ14));
         m_hKeyZQ14 = static_cast<int32_t>(std::lround(m_hKey.z * kQ14));
+        m_hFillXQ14 = static_cast<int32_t>(std::lround(m_hFill.x * kQ14));
+        m_hFillYQ14 = static_cast<int32_t>(std::lround(m_hFill.y * kQ14));
+        m_hFillZQ14 = static_cast<int32_t>(std::lround(m_hFill.z * kQ14));
         m_viewXQ14 = static_cast<int32_t>(std::lround(m_viewDir.x * kQ14));
         m_viewYQ14 = static_cast<int32_t>(std::lround(m_viewDir.y * kQ14));
         m_viewZQ14 = static_cast<int32_t>(std::lround(m_viewDir.z * kQ14));
@@ -157,16 +206,17 @@ namespace tiny3d
         const float ndlKey = std::max(0.0f, Dot(n, m_keyDir));
         const float ndlFill = std::max(0.0f, Dot(n, m_fillDir));
         const float specKey = std::pow(std::max(0.0f, Dot(n, m_hKey)), mat.shininess) * mat.specular;
+        const float specFill = std::pow(std::max(0.0f, Dot(n, m_hFill)), 16.0f) * mat.specular * m_lightRig.fillSpecIntensity;
         const float fresnel = std::pow(1.0f - std::max(0.0f, Dot(n, m_viewDir)), 3.0f) * (0.08f + 0.22f * mat.metallic);
 
         const float br = static_cast<float>(mat.base.r) / 255.0f;
         const float bg = static_cast<float>(mat.base.g) / 255.0f;
         const float bb = static_cast<float>(mat.base.b) / 255.0f;
 
-        const float amb = 0.14f + 0.12f * (0.5f + 0.5f * n.z);
+        const float amb = m_lightRig.ambientBase + m_lightRig.ambientSky * (0.5f + 0.5f * n.z);
         const float diffWrap = 1.0f - 0.30f * mat.metallic;
-        const float keyTerm = diffWrap * 0.86f * ndlKey;
-        const float fillTerm = diffWrap * 0.30f * ndlFill;
+        const float keyTerm = diffWrap * m_lightRig.keyIntensity * ndlKey;
+        const float fillTerm = diffWrap * m_lightRig.fillIntensity * ndlFill;
 
         // Warm-white key + cool sky fill matching RasterizeTrianglePhong.
         const float diffR = amb + keyTerm * 1.03f + fillTerm * 0.84f;
@@ -178,11 +228,11 @@ namespace tiny3d
         const float sg = 1.0f - mat.metallic * (1.0f - bg);
         const float sb = 1.0f - mat.metallic * (1.0f - bb);
 
-        const float specTotal = specKey + fresnel;
+        const float specBase = specKey + fresnel;
 
-        outR = Clamp01(br * diffR + sr * specTotal * 1.03f);
-        outG = Clamp01(bg * diffG + sg * specTotal * 1.00f);
-        outB = Clamp01(bb * diffB + sb * specTotal * 0.97f);
+        outR = Clamp01(br * diffR + sr * (specBase * 1.03f + specFill * 0.82f));
+        outG = Clamp01(bg * diffG + sg * (specBase * 1.00f + specFill * 0.96f));
+        outB = Clamp01(bb * diffB + sb * (specBase * 0.97f + specFill * 1.15f));
     }
 
     void Renderer::PutPixelU16(int x, int y, uint16_t z16, uint32_t argb)
@@ -422,6 +472,203 @@ namespace tiny3d
         RasterizeTriangleFlat(sv0, sv1, sv2, PackARGB(255, ToByte(r), ToByte(g), ToByte(b)));
     }
 
+    void Renderer::RasterizeTriangleFlatTextured(const TexVert& v0, const TexVert& v1, const TexVert& v2,
+                                                 uint8_t baseR, uint8_t baseG, uint8_t baseB,
+                                                 SurfacePattern pattern, float strength)
+    {
+        if (m_pixels == nullptr)
+        {
+            return;
+        }
+
+        const int minX = std::max(0, static_cast<int>(std::floor(std::min({v0.sx, v1.sx, v2.sx}))));
+        const int maxX = std::min(m_width - 1, static_cast<int>(std::ceil(std::max({v0.sx, v1.sx, v2.sx}))));
+        const int minY = std::max(0, static_cast<int>(std::floor(std::min({v0.sy, v1.sy, v2.sy}))));
+        const int maxY = std::min(m_height - 1, static_cast<int>(std::ceil(std::max({v0.sy, v1.sy, v2.sy}))));
+        if (minX > maxX || minY > maxY)
+        {
+            return;
+        }
+
+        const float denom = (v1.sy - v2.sy) * (v0.sx - v2.sx) + (v2.sx - v1.sx) * (v0.sy - v2.sy);
+        if (std::fabs(denom) < 1e-5f)
+        {
+            return;
+        }
+        const float invD = 1.0f / denom;
+
+        const float a0 = (v1.sy - v2.sy) * invD;
+        const float b0 = (v2.sx - v1.sx) * invD;
+        const float a1 = (v2.sy - v0.sy) * invD;
+        const float b1 = (v0.sx - v2.sx) * invD;
+        const float a2 = -(a0 + a1);
+
+        const float invA0 = (std::fabs(a0) > 1e-8f) ? (1.0f / a0) : 0.0f;
+        const float invA1 = (std::fabs(a1) > 1e-8f) ? (1.0f / a1) : 0.0f;
+        const float invA2 = (std::fabs(a2) > 1e-8f) ? (1.0f / a2) : 0.0f;
+
+        const float z0 = DepthToZNorm(v0.depth);
+        const float z1 = DepthToZNorm(v1.depth);
+        const float z2 = DepthToZNorm(v2.depth);
+        const int32_t dzdxFx = static_cast<int32_t>(std::lround((a0 * z0 + a1 * z1 + a2 * z2) * kZFxScale));
+
+        constexpr float kUvScale = 65536.0f; // Q16.16
+        const float u0 = v0.u * kUvScale, u1 = v1.u * kUvScale, u2 = v2.u * kUvScale;
+        const float v0f = v0.v * kUvScale, v1f = v1.v * kUvScale, v2f = v2.v * kUvScale;
+        const float s0 = v0.sheen * kUvScale, s1 = v1.sheen * kUvScale, s2 = v2.sheen * kUvScale;
+
+        const int32_t dudxFx = static_cast<int32_t>(std::lround(a0 * u0 + a1 * u1 + a2 * u2));
+        const int32_t dvdxFx = static_cast<int32_t>(std::lround(a0 * v0f + a1 * v1f + a2 * v2f));
+        const int32_t dsdxFx = static_cast<int32_t>(std::lround(a0 * s0 + a1 * s1 + a2 * s2));
+
+        // Amplitude in Q8: mod in [-128, 127] scaled by strength -> multiplier around 256.
+        const int32_t ampQ8 = static_cast<int32_t>(std::lround(Clamp01(strength) * 256.0f));
+        const int32_t br = static_cast<int32_t>(baseR);
+        const int32_t bg = static_cast<int32_t>(baseG);
+        const int32_t bb = static_cast<int32_t>(baseB);
+
+        const float maxDx = static_cast<float>(maxX - minX);
+        const float startX = static_cast<float>(minX) + 0.5f - v2.sx;
+
+        for (int py = minY; py <= maxY; ++py)
+        {
+            const float cy = static_cast<float>(py) + 0.5f - v2.sy;
+            const float w0Base = a0 * startX + b0 * cy;
+            const float w1Base = a1 * startX + b1 * cy;
+            const float w2Base = 1.0f - w0Base - w1Base;
+
+            float lo = 0.0f;
+            float hi = maxDx;
+            if (!ClipSpanEdge(w0Base, a0, invA0, lo, hi) ||
+                !ClipSpanEdge(w1Base, a1, invA1, lo, hi) ||
+                !ClipSpanEdge(w2Base, a2, invA2, lo, hi))
+            {
+                continue;
+            }
+
+            const int dxL = static_cast<int>(std::ceil(lo));
+            const int dxR = static_cast<int>(std::floor(hi));
+            if (dxL > dxR)
+            {
+                continue;
+            }
+
+            const int spanL = minX + dxL;
+            const int spanR = minX + dxR;
+            const float fDxL = static_cast<float>(dxL);
+            const float w0L = w0Base + a0 * fDxL;
+            const float w1L = w1Base + a1 * fDxL;
+            const float w2L = 1.0f - w0L - w1L;
+
+            int32_t zFx = static_cast<int32_t>((w0L * z0 + w1L * z1 + w2L * z2) * kZFxScale) + kZFxHalf;
+            int32_t uFx = static_cast<int32_t>(w0L * u0 + w1L * u1 + w2L * u2);
+            int32_t vFx = static_cast<int32_t>(w0L * v0f + w1L * v1f + w2L * v2f);
+            int32_t sFx = static_cast<int32_t>(w0L * s0 + w1L * s1 + w2L * s2);
+
+            uint32_t* row = m_pixels + py * m_stridePixels;
+            uint16_t* zrow = m_zbuf.data() + static_cast<size_t>(py) * static_cast<size_t>(m_width);
+
+            for (int px = spanL; px <= spanR; ++px, zFx += dzdxFx, uFx += dudxFx, vFx += dvdxFx, sFx += dsdxFx)
+            {
+                const int32_t zVal = zFx >> kZShift;
+                if (zVal <= static_cast<int32_t>(zrow[px]))
+                {
+                    continue;
+                }
+                zrow[px] = static_cast<uint16_t>(zVal > 65535 ? 65535 : zVal);
+
+                int32_t mod = 0; // [-128, 127]
+                if (pattern == SurfacePattern::Brushed)
+                {
+                    // Fine anisotropic brushed-metal streaks along U, varying across V.
+                    const int32_t line = vFx >> 11;
+                    const int32_t hLine = Hash1D(line);
+                    const int32_t hAlong = Hash1D((uFx >> 15) ^ (line * 31));
+                    mod = (hLine * 3 + hAlong) >> 2;
+                }
+                else if (pattern == SurfacePattern::Turned)
+                {
+                    // Concentric lathe / face-mill grooves around local (0, 0).
+                    const int32_t uq = uFx >> 8;
+                    const int32_t vq = vFx >> 8;
+                    const int32_t r = static_cast<int32_t>(std::sqrt(static_cast<float>(uq * uq + vq * vq)));
+                    const int32_t ring = Sin256(r * 3);
+                    const int32_t micro = Hash1D(r >> 1);
+                    mod = (ring * 2 + micro) / 3;
+                }
+                else if (pattern == SurfacePattern::Wood)
+                {
+                    // Organic elongated growth rings + fine fiber streaks along U.
+                    const int32_t warp = Sin256((uFx >> 12) + (Sin256(vFx >> 13) >> 2));
+                    const int32_t ringPhase = (vFx >> 9) * 3 + (warp >> 1) + (Sin256(uFx >> 13) >> 2);
+                    const int32_t wave = Sin256(ringPhase);
+                    // Sharpen dark latewood bands vs wider lighter earlywood.
+                    const int32_t grain = (wave > 56) ? (-(wave - 56) * 2) : (wave >> 1);
+                    const int32_t fiber = Hash1D(vFx >> 11) >> 2;
+                    mod = grain + fiber;
+                    if (mod > 127) mod = 127; else if (mod < -128) mod = -128;
+                }
+
+                // Combine procedural grain with subtle linear softbox sheen gradient (Q8 around 256).
+                const int32_t gainQ8 = 256 + ((mod * ampQ8) >> 7) + (sFx >> 8);
+                int32_t cr = (br * gainQ8 + 128) >> 8;
+                int32_t cg = (bg * gainQ8 + 128) >> 8;
+                int32_t cb = (bb * gainQ8 + 128) >> 8;
+                if (cr > 255) cr = 255; else if (cr < 0) cr = 0;
+                if (cg > 255) cg = 255; else if (cg < 0) cg = 0;
+                if (cb > 255) cb = 255; else if (cb < 0) cb = 0;
+                row[px] = 0xFF000000u | (static_cast<uint32_t>(cr) << 16)
+                                      | (static_cast<uint32_t>(cg) << 8)
+                                      | static_cast<uint32_t>(cb);
+            }
+        }
+    }
+
+    void Renderer::DrawTriangleFlatUV(const Vec3& v0, float u0, float v0uv,
+                                      const Vec3& v1, float u1, float v1uv,
+                                      const Vec3& v2, float u2, float v2uv,
+                                      const Vec3& normal, const Material& mat)
+    {
+        if (mat.pattern == SurfacePattern::None)
+        {
+            DrawTriangleFlat(v0, v1, v2, normal, mat);
+            return;
+        }
+
+        const Vec3 center = (v0 + v1 + v2) * (1.0f / 3.0f);
+        if (Dot(normal, m_camPos - center) <= -0.02f)
+        {
+            return;
+        }
+
+        TexVert tv0, tv1, tv2;
+        if (!Project(v0, tv0.sx, tv0.sy, tv0.depth) ||
+            !Project(v1, tv1.sx, tv1.sy, tv1.depth) ||
+            !Project(v2, tv2.sx, tv2.sy, tv2.depth))
+        {
+            return;
+        }
+
+        const float scale = (mat.patternScale > 1e-4f) ? mat.patternScale : 1.0f;
+        tv0.u = u0 * scale; tv0.v = v0uv * scale;
+        tv1.u = u1 * scale; tv1.v = v1uv * scale;
+        tv2.u = u2 * scale; tv2.v = v2uv * scale;
+
+        // Subtle seamless light-direction sheen across flat plates (identical across shared edges).
+        auto calcSheen = [&](const Vec3& p) -> float {
+            const float s = Dot(p, m_keyDir) * 0.028f;
+            return s < -0.09f ? -0.09f : (s > 0.09f ? 0.09f : s);
+        };
+        tv0.sheen = calcSheen(v0);
+        tv1.sheen = calcSheen(v1);
+        tv2.sheen = calcSheen(v2);
+
+        float r = 0.0f, g = 0.0f, b = 0.0f;
+        ShadeVertex(center, normal, mat, r, g, b);
+        RasterizeTriangleFlatTextured(tv0, tv1, tv2, ToByte(r), ToByte(g), ToByte(b),
+                                      mat.pattern, mat.patternStrength);
+    }
+
     void Renderer::DrawTriangleGouraud(const Vec3& v0, const Vec3& n0,
                                        const Vec3& v1, const Vec3& n1,
                                        const Vec3& v2, const Vec3& n2,
@@ -500,19 +747,24 @@ namespace tiny3d
         const int32_t keyX = m_keyXQ14, keyY = m_keyYQ14, keyZ = m_keyZQ14;
         const int32_t fillX = m_fillXQ14, fillY = m_fillYQ14, fillZ = m_fillZQ14;
         const int32_t hKeyX = m_hKeyXQ14, hKeyY = m_hKeyYQ14, hKeyZ = m_hKeyZQ14;
+        const int32_t hFillX = m_hFillXQ14, hFillY = m_hFillYQ14, hFillZ = m_hFillZQ14;
         const int32_t vxQ14 = m_viewXQ14, vyQ14 = m_viewYQ14, vzQ14 = m_viewZQ14;
 
         constexpr float kQ14 = 16384.0f;
         const float diffWrap = 1.0f - 0.30f * mat.metallic;
-        const int32_t keyScaleQ14 = static_cast<int32_t>(std::lround(diffWrap * 0.86f * kQ14));
-        const int32_t fillScaleQ14 = static_cast<int32_t>(std::lround(diffWrap * 0.30f * kQ14));
+        const int32_t ambMidQ14 = static_cast<int32_t>(std::lround((m_lightRig.ambientBase + 0.5f * m_lightRig.ambientSky) * kQ14));
+        const int32_t ambSkyHalfQ14 = static_cast<int32_t>(std::lround(0.5f * m_lightRig.ambientSky * kQ14));
+        const int32_t keyScaleQ14 = static_cast<int32_t>(std::lround(diffWrap * m_lightRig.keyIntensity * kQ14));
+        const int32_t fillScaleQ14 = static_cast<int32_t>(std::lround(diffWrap * m_lightRig.fillIntensity * kQ14));
         const int32_t specScaleQ14 = static_cast<int32_t>(std::lround(mat.specular * kQ14));
+        const int32_t fillSpecScaleQ14 = static_cast<int32_t>(std::lround(mat.specular * m_lightRig.fillSpecIntensity * kQ14));
         const int32_t fresnelScaleQ14 = static_cast<int32_t>(std::lround((0.08f + 0.22f * mat.metallic) * kQ14));
 
         // Fast integer power-of-2 / 24 tier for Blinn-Phong exponent (zero std::pow calls).
         const int specTier = (mat.shininess <= 12.0f) ? 0
                            : (mat.shininess <= 20.0f) ? 1
-                           : (mat.shininess <= 28.0f) ? 2 : 3;
+                           : (mat.shininess <= 28.0f) ? 2
+                           : (mat.shininess <= 44.0f) ? 3 : 4;
 
         const int32_t br = static_cast<int32_t>(mat.base.r);
         const int32_t bg = static_cast<int32_t>(mat.base.g);
@@ -590,8 +842,8 @@ namespace tiny3d
                 if (ndlKey < 0) ndlKey = 0;
                 if (ndlFill < 0) ndlFill = 0;
 
-                // amb = 0.14 + 0.12 * (0.5 + 0.5 * nz) = 0.20 + 0.06 * nz in Q14
-                const int32_t amb = 3277 + ((nz * 983) >> 14);
+                // Hemisphere ambient in Q14
+                const int32_t amb = ambMidQ14 + ((nz * ambSkyHalfQ14) >> 14);
                 const int32_t keyTerm = (ndlKey * keyScaleQ14) >> 14;
                 const int32_t fillTerm = (ndlFill * fillScaleQ14) >> 14;
 
@@ -601,6 +853,7 @@ namespace tiny3d
                 const int32_t diffB = amb + ((keyTerm * 15565 + fillTerm * 18350) >> 14);
 
                 int32_t spec = 0;
+                int32_t fillSpec = 0;
                 if (specScaleQ14 > 0)
                 {
                     const int32_t ndh = (nx * hKeyX + ny * hKeyY + nz * hKeyZ) >> 14;
@@ -614,9 +867,25 @@ namespace tiny3d
                             const int32_t p8 = p;
                             p = (p * p) >> 14;         // ^16
                             if (specTier == 2)      p = (p * p8) >> 14; // ^24
-                            else if (specTier >= 3) p = (p * p) >> 14;  // ^32
+                            else if (specTier >= 3)
+                            {
+                                p = (p * p) >> 14;                      // ^32
+                                if (specTier >= 4) p = (p * p) >> 14;   // ^64
+                            }
                         }
                         spec += (p * specScaleQ14) >> 14;
+                    }
+                    if (fillSpecScaleQ14 > 0)
+                    {
+                        const int32_t ndhf = (nx * hFillX + ny * hFillY + nz * hFillZ) >> 14;
+                        if (ndhf > 11469)
+                        {
+                            int32_t pf = (ndhf * ndhf) >> 14; // ^2
+                            pf = (pf * pf) >> 14;             // ^4
+                            pf = (pf * pf) >> 14;             // ^8
+                            pf = (pf * pf) >> 14;             // ^16
+                            fillSpec = (pf * fillSpecScaleQ14) >> 14;
+                        }
                     }
                 }
 
@@ -633,13 +902,17 @@ namespace tiny3d
                     }
                 }
 
+                const int32_t specR = spec + ((fillSpec * 13435) >> 14);
+                const int32_t specG = spec + ((fillSpec * 15729) >> 14);
+                const int32_t specB = spec + ((fillSpec * 18842) >> 14);
+
                 // Subtle 2x2 Bayer dither softens RGB565 quantization without visible 8-bit grit.
                 static constexpr int8_t kDither[4] = {-1, 1, 1, -1};
                 const int d = kDither[(px & 1) | ((py & 1) << 1)];
 
-                int32_t cr = ((br * diffR + sr255 * spec + 8192) >> 14) + d;
-                int32_t cg = ((bg * diffG + sg255 * spec + 8192) >> 14) + d;
-                int32_t cb = ((bb * diffB + sb255 * spec + 8192) >> 14) + d;
+                int32_t cr = ((br * diffR + sr255 * specR + 8192) >> 14) + d;
+                int32_t cg = ((bg * diffG + sg255 * specG + 8192) >> 14) + d;
+                int32_t cb = ((bb * diffB + sb255 * specB + 8192) >> 14) + d;
                 if (cr > 255) cr = 255; else if (cr < 0) cr = 0;
                 if (cg > 255) cg = 255; else if (cg < 0) cg = 0;
                 if (cb > 255) cb = 255; else if (cb < 0) cb = 0;
@@ -693,8 +966,23 @@ namespace tiny3d
             {
                 return;
             }
-            DrawTriangleFlat(p0, p1, p2, n, mat);
-            DrawTriangleFlat(p0, p2, p3, n, mat);
+            if (mat.pattern != SurfacePattern::None)
+            {
+                auto uv = [&](const Vec3& p, float& u, float& v) {
+                    if (std::fabs(n.z) > 0.5f)      { u = p.x; v = p.y; }
+                    else if (std::fabs(n.y) > 0.5f) { u = p.x; v = p.z; }
+                    else                            { u = p.y; v = p.z; }
+                };
+                float u0, v0, u1, v1, u2, v2, u3, v3;
+                uv(p0, u0, v0); uv(p1, u1, v1); uv(p2, u2, v2); uv(p3, u3, v3);
+                DrawTriangleFlatUV(p0, u0, v0, p1, u1, v1, p2, u2, v2, n, mat);
+                DrawTriangleFlatUV(p0, u0, v0, p2, u2, v2, p3, u3, v3, n, mat);
+            }
+            else
+            {
+                DrawTriangleFlat(p0, p1, p2, n, mat);
+                DrawTriangleFlat(p0, p2, p3, n, mat);
+            }
             if (drawEdges)
             {
                 DrawLine3D(p0, p1, edgeARGB, 1, -0.03f);
@@ -740,11 +1028,15 @@ namespace tiny3d
 
             if (topCap)
             {
-                DrawTriangleFlat({cx, cy, z1}, p3, p2, {0, 0, 1}, mat);
+                DrawTriangleFlatUV({cx, cy, z1}, 0.0f, 0.0f,
+                                   p3, p3.x - cx, p3.y - cy,
+                                   p2, p2.x - cx, p2.y - cy, {0, 0, 1}, mat);
             }
             if (bottomCap)
             {
-                DrawTriangleFlat({cx, cy, z0}, p1, p0, {0, 0, -1}, mat);
+                DrawTriangleFlatUV({cx, cy, z0}, 0.0f, 0.0f,
+                                   p1, p1.x - cx, p1.y - cy,
+                                   p0, p0.x - cx, p0.y - cy, {0, 0, -1}, mat);
             }
         }
     }
@@ -781,13 +1073,19 @@ namespace tiny3d
             }
 
             // Bore floor.
-            DrawTriangleFlat({cx, cy, zFloor}, ib0, ib1, {0, 0, 1}, innerMat);
+            DrawTriangleFlatUV({cx, cy, zFloor}, 0.0f, 0.0f,
+                               ib0, ib0.x - cx, ib0.y - cy,
+                               ib1, ib1.x - cx, ib1.y - cy, {0, 0, 1}, innerMat);
 
             // Top annular ring.
             const Vec3 ot0{cx + rOut * c0, cy + rOut * s0, z1};
             const Vec3 ot1{cx + rOut * c1, cy + rOut * s1, z1};
-            DrawTriangleFlat(ot0, ot1, it1, {0, 0, 1}, outerMat);
-            DrawTriangleFlat(ot0, it1, it0, {0, 0, 1}, outerMat);
+            DrawTriangleFlatUV(ot0, ot0.x - cx, ot0.y - cy,
+                               ot1, ot1.x - cx, ot1.y - cy,
+                               it1, it1.x - cx, it1.y - cy, {0, 0, 1}, outerMat);
+            DrawTriangleFlatUV(ot0, ot0.x - cx, ot0.y - cy,
+                               it1, it1.x - cx, it1.y - cy,
+                               it0, it0.x - cx, it0.y - cy, {0, 0, 1}, outerMat);
 
             // Crisp inner bore lip line.
             DrawLine3D(it0, it1, 0xFF141C26u, 1, -0.04f);
@@ -810,11 +1108,13 @@ namespace tiny3d
             const Vec3 p2{cx + radius * std::cos(a1), cy + radius * std::sin(a1), z1};
             const Vec3 p3{cx + radius * std::cos(a0), cy + radius * std::sin(a0), z1};
 
-            DrawTriangleFlat(p0, p1, p2, n, mat);
-            DrawTriangleFlat(p0, p2, p3, n, mat);
+            DrawTriangleFlatUV(p0, 0.0f, z0, p1, radius, z0, p2, radius, z1, n, mat);
+            DrawTriangleFlatUV(p0, 0.0f, z0, p2, radius, z1, p3, 0.0f, z1, n, mat);
             if (topCap)
             {
-                DrawTriangleFlat({cx, cy, z1}, p3, p2, {0, 0, 1}, mat);
+                DrawTriangleFlatUV({cx, cy, z1}, 0.0f, 0.0f,
+                                   p3, p3.x - cx, p3.y - cy,
+                                   p2, p2.x - cx, p2.y - cy, {0, 0, 1}, mat);
             }
         }
     }
